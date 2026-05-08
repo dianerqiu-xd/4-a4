@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(tempfile.gettempdir()) / "a4_mplconfig"))
 
@@ -74,12 +74,44 @@ PALETTE = [
     "#5F6B7A",
 ]
 
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
 
 def rng_for(seed: int, *keys: int) -> np.random.Generator:
     value = seed
     for key in keys:
         value = (value * 1103515245 + key * 12345 + 97) % (2**32)
     return np.random.default_rng(value)
+
+
+def default_image_paths():
+    app_dir = Path(__file__).parent
+    candidates = [
+        app_dir / "assets" / "default_images",
+        app_dir.parent / "图片",
+    ]
+    paths = []
+    for folder in candidates:
+        if folder.exists():
+            paths.extend(
+                sorted(
+                    [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS],
+                    key=lambda p: p.name,
+                )
+            )
+    seen = set()
+    unique_paths = []
+    for path in paths:
+        if path.name not in seen:
+            seen.add(path.name)
+            unique_paths.append(path)
+    return unique_paths
+
+
+def image_to_query_array(source) -> np.ndarray:
+    img = Image.open(source).convert("RGB")
+    img = ImageOps.fit(img, (32, 32), method=Image.Resampling.BICUBIC)
+    return np.asarray(img).astype(np.float32) / 255.0
 
 
 def draw_cifar_like(label: int, seed: int = 0) -> np.ndarray:
@@ -477,13 +509,35 @@ def page_knn():
     left, right = st.columns([0.28, 0.72])
     with left:
         st.info(f"数据源：{source}")
-        query_id = st.slider("测试图像编号", 0, len(test_y) - 1, 8)
+        uploaded = st.file_uploader("上传一张图片作为 KNN query", type=["jpg", "jpeg", "png", "bmp", "webp"])
+        defaults = default_image_paths()
+        use_dataset = False
+        query_label = None
+        if uploaded is not None:
+            query_img = image_to_query_array(uploaded)
+            caption = "上传图片：已缩放到 32x32 RGB"
+        elif defaults:
+            selected = st.selectbox("默认图片", defaults, format_func=lambda p: p.name)
+            query_img = image_to_query_array(selected)
+            caption = f"默认图片：{selected.name}，已缩放到 32x32 RGB"
+        else:
+            use_dataset = True
+            query_id = st.slider("测试图像编号", 0, len(test_y) - 1, 8)
+            query_img = test_x[query_id]
+            query_label = int(test_y[query_id])
+            caption = f"真实类别：{CLASS_NAMES[query_label]} / {CLASS_CN[CLASS_NAMES[query_label]]}"
         k = st.select_slider("K 值", options=[1, 3, 5, 7, 9, 15], value=5)
-        st.image(test_x[query_id], caption=f"真实类别：{CLASS_NAMES[test_y[query_id]]} / {CLASS_CN[CLASS_NAMES[test_y[query_id]]]}", width=150)
-    pred, nn, distances, votes = knn_predict(train_x, train_y, test_x[query_id], k)
+        if defaults and uploaded is None:
+            st.caption("默认图片来自 a4/assets/default_images；本地开发时也会回退读取 ../图片。")
+        if use_dataset:
+            st.caption("没有默认图片或上传图片时，才使用数据集测试样本。")
+        st.image(query_img, caption=caption, width=150)
+    pred, nn, distances, votes = knn_predict(train_x, train_y, query_img, k)
     with right:
-        st.pyplot(plot_knn_embedding(train_x, train_y, test_x[query_id], nn, k), clear_figure=True)
+        st.pyplot(plot_knn_embedding(train_x, train_y, query_img, nn, k), clear_figure=True)
     st.success(f"K={k} 预测：{CLASS_NAMES[pred]} / {CLASS_CN[CLASS_NAMES[pred]]}")
+    if query_label is not None:
+        st.caption(f"数据集标签：{CLASS_NAMES[query_label]} / {CLASS_CN[CLASS_NAMES[query_label]]}")
     st.write("最近邻图像")
     cols = st.columns(min(k, 9))
     for col, idx, dist in zip(cols, nn[: min(k, 9)], distances[: min(k, 9)]):
@@ -493,7 +547,7 @@ def page_knn():
     st.write("不同 K 的投票结果")
     rows = []
     for kk in [1, 3, 5, 7, 9, 15]:
-        pp, _, _, vv = knn_predict(train_x, train_y, test_x[query_id], kk)
+        pp, _, _, vv = knn_predict(train_x, train_y, query_img, kk)
         rows.append({"K": kk, "预测类别": CLASS_NAMES[pp], "中文": CLASS_CN[CLASS_NAMES[pp]], "最高票数": int(vv.max())})
     st.table(rows)
 
