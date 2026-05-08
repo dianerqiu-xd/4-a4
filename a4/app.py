@@ -541,7 +541,12 @@ def show_header():
         """
         <style>
         .block-container { padding-top: 1.6rem; }
-        div[data-testid="stMetric"] { background: #F8FAFC; border: 1px solid #E2E8F0; padding: 12px; border-radius: 8px; }
+        div[data-testid="stMetric"] {
+            background: rgba(148, 163, 184, 0.12);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            padding: 12px;
+            border-radius: 8px;
+        }
         </style>
         """,
         unsafe_allow_html=True,
